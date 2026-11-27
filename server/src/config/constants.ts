@@ -1,4 +1,4 @@
-const RESERVED = [
+export const RESERVED: readonly string[] = [
   "shorten",
   "admin",
   "login",
@@ -22,15 +22,8 @@ const RESERVED = [
   "terms",
   "api",
 ];
-const MAX_ATTEMPTS = 5;
-const ALLOWED_PROTOCOLS = ["http:", "https:"];
-const MAX_EXPIRY_MINUTES = 525600;
-const MAX_URL_LENGTH = 2048;
 
-module.exports = {
-  RESERVED,
-  MAX_ATTEMPTS,
-  ALLOWED_PROTOCOLS,
-  MAX_EXPIRY_MINUTES,
-  MAX_URL_LENGTH,
-};
+export const MAX_ATTEMPTS = 5;
+export const ALLOWED_PROTOCOLS: readonly string[] = ["http:", "https:"];
+export const MAX_EXPIRY_MINUTES = 525600;
+export const MAX_URL_LENGTH = 2048;
