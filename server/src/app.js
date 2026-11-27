@@ -2,8 +2,8 @@ const express = require("express");
 const app = express();
 app.set("trust proxy", 3);
 app.use(express.json());
-const linkRoutes = require("./routes/linkRoutes");
-const redirectRoutes = require("./routes/redirectRoutes");
+const { linkRoutes } = require("./routes/linkRoutes");
+const { redirectRoutes } = require("./routes/redirectRoutes");
 const cors = require("cors");
 const mongoose = require("mongoose");
 
