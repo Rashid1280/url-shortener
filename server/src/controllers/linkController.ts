@@ -1,18 +1,36 @@
-const { Link } = require("../models/Link");
-const { getNextSequence } = require("../utils/getNextSequence");
-const { encodeBase62 } = require("../utils/base62");
-const {
+import type { Request, Response } from "express";
+import { Link } from "../models/Link";
+import { getNextSequence } from "../utils/getNextSequence";
+import { encodeBase62 } from "../utils/base62";
+import {
   RESERVED,
   ALLOWED_PROTOCOLS,
   MAX_ATTEMPTS,
   MAX_EXPIRY_MINUTES,
   MAX_URL_LENGTH,
-} = require("../config/constants");
+} from "../config/constants";
+
+interface ShortenBody {
+  url?: unknown;
+  expiresInMinutes?: unknown;
+  alias?: unknown;
+}
+
+function isDuplicateKeyError(error: unknown): error is { code: number } {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === 11000
+  );
+}
 
 //Post path for link shortener
-async function shorten(req, res) {
+export async function shorten(req: Request, res: Response) {
+  const body: ShortenBody = req.body ?? {};
+
   //URL check for validation
-  const url = req.body?.url;
+  const url = body.url;
   if (typeof url !== "string" || !url.trim()) {
     return res.status(400).json({ error: "url must be a non-empty string" });
   }
@@ -21,7 +39,7 @@ async function shorten(req, res) {
       .status(400)
       .json({ error: `URL must be at most ${MAX_URL_LENGTH} characters` });
   }
-  let parsed;
+  let parsed: URL;
   try {
     parsed = new URL(url);
   } catch (error) {
@@ -34,10 +52,11 @@ async function shorten(req, res) {
   }
 
   //expiry logic
-  let expiresAt;
-  const minutes = req.body?.expiresInMinutes;
+  let expiresAt: Date | undefined;
+  const minutes = body.expiresInMinutes;
   if (minutes !== undefined && minutes !== null) {
     if (
+      typeof minutes !== "number" ||
       !Number.isInteger(minutes) ||
       minutes < 1 ||
       minutes > MAX_EXPIRY_MINUTES
@@ -50,7 +69,7 @@ async function shorten(req, res) {
   }
 
   //Custom Alias check
-  const alias = req.body?.alias;
+  const alias = body.alias;
   if (alias) {
     if (typeof alias !== "string") {
       return res
@@ -69,7 +88,7 @@ async function shorten(req, res) {
       await Link.create({ code: alias, url, expiresAt });
       return res.status(201).json({ code: alias, expiresAt });
     } catch (error) {
-      if (error.code === 11000) {
+      if (isDuplicateKeyError(error)) {
         return res.status(409).json({ error: "That alias is already taken" });
       }
       console.error(error);
@@ -89,7 +108,7 @@ async function shorten(req, res) {
         await Link.create({ code, url, expiresAt });
         return res.status(201).json({ code, expiresAt });
       } catch (error) {
-        if (error.code !== 11000) throw error;
+        if (!isDuplicateKeyError(error)) throw error;
       }
     }
     return res
@@ -104,7 +123,7 @@ async function shorten(req, res) {
 }
 
 // stats path
-async function getStats(req, res) {
+export async function getStats(req: Request<{ code: string }>, res: Response) {
   const code = req.params.code;
   try {
     const link = await Link.findOne({ code });
@@ -127,7 +146,7 @@ async function getStats(req, res) {
 }
 
 //redirect get path
-async function redirect(req, res) {
+export async function redirect(req: Request<{ code: string }>, res: Response) {
   const code = req.params.code;
   try {
     const link = await Link.findOne({ code });
@@ -144,5 +163,3 @@ async function redirect(req, res) {
       .json({ error: "Something went wrong on server side" });
   }
 }
-
-module.exports = { shorten, getStats, redirect };
