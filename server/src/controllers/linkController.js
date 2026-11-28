@@ -1,5 +1,5 @@
-const Link = require("../models/Link");
-const getNextSequence = require("../utils/getNextSequence");
+const { Link } = require("../models/Link");
+const { getNextSequence } = require("../utils/getNextSequence");
 const { encodeBase62 } = require("../utils/base62");
 const {
   RESERVED,
