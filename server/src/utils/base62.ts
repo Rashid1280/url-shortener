@@ -1,7 +1,7 @@
 const ALPHABET =
   "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
-function encodeBase62(n) {
+export function encodeBase62(n: number): string {
   if (n === 0) return ALPHABET[0];
 
   let result = "";
@@ -12,5 +12,3 @@ function encodeBase62(n) {
   }
   return result;
 }
-
-module.exports = encodeBase62;
