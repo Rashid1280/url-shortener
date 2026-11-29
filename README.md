@@ -23,7 +23,7 @@ A full-stack URL shortener. Paste a long link and get a short one, with optional
 | Layer     | Tools                                                  |
 | --------- | ------------------------------------------------------ |
 | Frontend  | React (Vite), plain CSS                                |
-| Backend   | Node.js, Express                                       |
+| Backend   | Node.js, Express, TypeScript                           |
 | Database  | MongoDB Atlas, Mongoose                                |
 | Libraries | `express-rate-limit`, `cors`, `dotenv`, `qrcode.react` |
 | Hosting   | Render                                                 |
@@ -89,7 +89,7 @@ You need Node.js 20.19+, 22.13+, or 24+, and a MongoDB connection string (a free
 cd server
 npm install
 cp .env.example .env     # on Windows PowerShell: copy .env.example .env
-npm start
+npm run dev
 ```
 
 **Client**
@@ -119,21 +119,24 @@ Variables prefixed `VITE_` are baked into the built frontend and are public, so 
 Both parts are hosted on Render, and the database is on MongoDB Atlas.
 
 - **Database:** MongoDB Atlas, with network access opened so the host can connect.
-- **Server:** Render Web Service, root directory `server`, build command `npm install`, start command `npm start`. Environment variables: `MONGO_URI`, `CLIENT_ORIGIN` (the deployed client's address, with no trailing slash), and `NODE_VERSION` to pin the Node version.
+- **Server:** Render Web Service, root directory `server`, build command `npm install && npm run build`, start command `npm start`. Environment variables: `MONGO_URI`, `CLIENT_ORIGIN` (the deployed client's address, with no trailing slash), and `NODE_VERSION` to pin the Node version.
 - **Client:** Render Static Site, root directory `client`, build command `npm install && npm run build`, publish directory `dist`. Environment variable: `VITE_API_URL` (the deployed server's address, with no trailing slash). It is read at build time, so changing it needs a new build.
 
 ## Project structure
 
 ```
-server/
-  index.js          starts the server (environment, database, listen)
-  app.js            builds the Express app (proxy setting, health check, CORS, routes, error handler)
-  config/           database connection and constants
-  models/           Mongoose models: Link, Counter
-  routes/           route definitions
-  controllers/      request handlers (shorten, stats, redirect)
-  middleware/       rate limiters
-  utils/            base62 encoding, counter helper
+sserver/
+  src/
+    index.ts        starts the server (environment, database, listen)
+    app.ts          builds the Express app (proxy setting, health check, CORS, routes, error handler)
+    config/         database connection and constants
+    models/         Mongoose models: Link, Counter
+    routes/         route definitions
+    controllers/    request handlers (shorten, stats, redirect)
+    middleware/     rate limiters
+    utils/          base62 encoding, counter helper
+scripts/
+  check.js          black-box check of every route and status code (run against a running server)
 client/
   src/
     App.jsx         state and logic
