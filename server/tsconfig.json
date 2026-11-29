@@ -8,8 +8,6 @@
     "types": ["node"],
     "strict": true,
     "skipLibCheck": true,
-    "allowJs": true,
-    "checkJs": false,
     "noEmitOnError": true
   },
   "include": ["src"]

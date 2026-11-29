@@ -1,11 +1,13 @@
-const express = require("express");
-const app = express();
+import express from "express";
+import type { NextFunction, Request, Response } from "express";
+import cors from "cors";
+import mongoose from "mongoose";
+import { linkRoutes } from "./routes/linkRoutes";
+import { redirectRoutes } from "./routes/redirectRoutes";
+
+export const app = express();
 app.set("trust proxy", 3);
 app.use(express.json());
-const { linkRoutes } = require("./routes/linkRoutes");
-const { redirectRoutes } = require("./routes/redirectRoutes");
-const cors = require("cors");
-const mongoose = require("mongoose");
 
 app.get("/health", (req, res) => {
   const dbUp = mongoose.connection.readyState === 1; // 0 off, 1 connected, 2 connecting, 3 disconnecting
@@ -24,12 +26,19 @@ app.use("/api", linkRoutes);
 
 app.use("/", redirectRoutes);
 
-app.use((err, req, res, next) => {
-  if (err.type === "entity.parse.failed") {
+function isBodyParseError(error: unknown): error is { type: string } {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "type" in error &&
+    error.type === "entity.parse.failed"
+  );
+}
+
+app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+  if (isBodyParseError(err)) {
     return res.status(400).json({ error: "Invalid JSON body" });
   }
   console.error(err);
   res.status(500).json({ error: "Something went wrong on the server" });
 });
-
-module.exports = app;
