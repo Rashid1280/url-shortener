@@ -1,6 +1,11 @@
 import type { Request, Response } from "express";
-import { Link } from "../models/Link";
-import { getNextSequence } from "../utils/getNextSequence";
+import {
+  createLink,
+  findLinkByCode,
+  incrementClicks,
+  isDuplicateEntryError,
+} from "../repositories/linkRepository";
+import { getNextSequence } from "../repositories/counterRepository";
 import { encodeBase62 } from "../utils/base62";
 import {
   RESERVED,
@@ -14,15 +19,6 @@ interface ShortenBody {
   url?: unknown;
   expiresInMinutes?: unknown;
   alias?: unknown;
-}
-
-function isDuplicateKeyError(error: unknown): error is { code: number } {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    error.code === 11000
-  );
 }
 
 //Post path for link shortener
@@ -85,10 +81,10 @@ export async function shorten(req: Request, res: Response) {
       return res.status(400).json({ error: "That alias is reserved" });
     }
     try {
-      await Link.create({ code: alias, url, expiresAt });
+      await createLink({ code: alias, url, expiresAt });
       return res.status(201).json({ code: alias, expiresAt });
     } catch (error) {
-      if (isDuplicateKeyError(error)) {
+      if (isDuplicateEntryError(error)) {
         return res.status(409).json({ error: "That alias is already taken" });
       }
       console.error(error);
@@ -105,10 +101,10 @@ export async function shorten(req: Request, res: Response) {
       const code = encodeBase62(counter);
       if (RESERVED.includes(code.toLowerCase())) continue;
       try {
-        await Link.create({ code, url, expiresAt });
+        await createLink({ code, url, expiresAt });
         return res.status(201).json({ code, expiresAt });
       } catch (error) {
-        if (!isDuplicateKeyError(error)) throw error;
+        if (!isDuplicateEntryError(error)) throw error;
       }
     }
     return res
@@ -126,7 +122,7 @@ export async function shorten(req: Request, res: Response) {
 export async function getStats(req: Request<{ code: string }>, res: Response) {
   const code = req.params.code;
   try {
-    const link = await Link.findOne({ code });
+    const link = await findLinkByCode(code);
     if (!link) {
       return res.status(404).json({ error: "Short link not found" });
     }
@@ -149,12 +145,12 @@ export async function getStats(req: Request<{ code: string }>, res: Response) {
 export async function redirect(req: Request<{ code: string }>, res: Response) {
   const code = req.params.code;
   try {
-    const link = await Link.findOne({ code });
+    const link = await findLinkByCode(code);
     if (!link) return res.status(404).json({ error: "Short link not found" });
     if (link.expiresAt && link.expiresAt < new Date()) {
       return res.status(410).json({ error: "This link has expired" });
     }
-    await Link.updateOne({ code }, { $inc: { clicks: 1 } });
+    await incrementClicks(code);
     return res.redirect(302, link.url);
   } catch (error) {
     console.error(error);
