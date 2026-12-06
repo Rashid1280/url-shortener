@@ -1,7 +1,7 @@
 import express from "express";
 import type { NextFunction, Request, Response } from "express";
 import cors from "cors";
-import mongoose from "mongoose";
+import { pool } from "./config/mysql";
 import { linkRoutes } from "./routes/linkRoutes";
 import { redirectRoutes } from "./routes/redirectRoutes";
 
@@ -9,9 +9,13 @@ export const app = express();
 app.set("trust proxy", 3);
 app.use(express.json());
 
-app.get("/health", (req, res) => {
-  const dbUp = mongoose.connection.readyState === 1; // 0 off, 1 connected, 2 connecting, 3 disconnecting
-  res.status(dbUp ? 200 : 503).json({ status: dbUp ? "ok" : "db down" });
+app.get("/health", async (req, res) => {
+  try {
+    await pool.query("SELECT 1");
+    res.status(200).json({ status: "ok" });
+  } catch {
+    res.status(503).json({ status: "db down" });
+  }
 });
 
 app.use(

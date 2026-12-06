@@ -20,3 +20,14 @@ export const pool = mysql.createPool({
   connectionLimit: 10,
   timezone: "Z",
 });
+
+// Check once at startup that the database answers; stop with a clear message if not.
+export async function connectDB(): Promise<void> {
+  try {
+    await pool.query("SELECT 1");
+    console.log("MySQL Connected");
+  } catch (error) {
+    console.error("error connecting MySQL: ", error);
+    process.exit(1);
+  }
+}
