@@ -19,6 +19,10 @@ export const pool = mysql.createPool({
   waitForConnections: true,
   connectionLimit: 10,
   timezone: "Z",
+  ssl:
+    process.env.DB_SSL === "true"
+      ? { minVersion: "TLSv1.2", rejectUnauthorized: true }
+      : undefined,
 });
 
 // Check once at startup that the database answers; stop with a clear message if not.
