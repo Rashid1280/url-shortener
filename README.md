@@ -24,13 +24,13 @@ A full-stack URL shortener. Paste a long link and get a short one, with optional
 | --------- | ------------------------------------------------------ |
 | Frontend  | React (Vite), plain CSS                                |
 | Backend   | Node.js, Express, TypeScript                           |
-| Database  | MongoDB Atlas, Mongoose                                |
+| Database  | MySQL-compatible (TiDB Cloud in production), `mysql2`  |
 | Libraries | `express-rate-limit`, `cors`, `dotenv`, `qrcode.react` |
 | Hosting   | Render                                                 |
 
 ## How it works
 
-**Creating a link:** the React form sends `POST /api/shorten`. The server validates the input, gets the next number from an atomic counter in MongoDB, encodes it in base62 to make the short code (or uses the custom alias), saves the link, and returns the code.
+**Creating a link:** the React form sends `POST /api/shorten`. The server validates the input, gets the next number from an atomic counter in the database, encodes it in base62 to make the short code (or uses the custom alias), saves the link, and returns the code.
 
 **Visiting a link:** `GET /:code` looks up the link. If the code is unknown it returns `404`. If the link has expired it returns `410` without counting the visit. Otherwise it adds 1 to the click count with an atomic update and responds with a `302` redirect to the original URL.
 
@@ -55,13 +55,38 @@ A full-stack URL shortener. Paste a long link and get a short one, with optional
 
 **Rate limits:** 10 link creations per minute and 100 reads (redirects and stats) per minute, per IP. Limited responses use `429` with a `Retry-After` header.
 
+## Database schema
+
+Two tables: `links` holds every short link, and `counters` holds the number that the next generated code is built from.
+
+```sql
+CREATE TABLE IF NOT EXISTS links (
+  id         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  code       VARCHAR(15) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+  url        VARCHAR(2048) NOT NULL,
+  clicks     INT UNSIGNED NOT NULL DEFAULT 0,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  expires_at DATETIME NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_links_code (code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS counters (
+  name VARCHAR(50) NOT NULL,
+  seq  BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+```
+
 ## Design decisions
 
-- **Short codes from an atomic counter, encoded in base62.** The counter is a single MongoDB document updated with `$inc`, so two simultaneous requests can never receive the same number, and different numbers always give different codes. Seven base62 characters cover about 3.5 trillion links. I also built a hash-and-truncate alternative with salted retries and compared the two. I chose the counter because it makes collisions impossible by construction. The trade-off is that codes are sequential and therefore guessable, and every new link touches one shared counter.
+- **Short codes from an atomic counter, encoded in base62.** The counter is a single row in the `counters` table, incremented in one atomic statement, so two simultaneous requests can never receive the same number, and different numbers always give different codes. Seven base62 characters cover about 3.5 trillion links. I also built a hash-and-truncate alternative with salted retries and compared the two. I chose the counter because it makes collisions impossible by construction. The trade-off is that codes are sequential and therefore guessable, and every new link touches one shared counter row.
 - **`302` redirects, not `301`.** A `302` is not cached by browsers, so every click reaches the server. That makes click counting accurate, and it lets expiry take effect immediately.
-- **Expired links are not counted.** The redirect first looks the link up and checks its expiry, and only then increments `clicks`. The increment itself is an atomic `$inc`, so simultaneous clicks cannot overwrite each other's count. The trade-off is two database calls per click, and a link that expires between the two calls could still be redirected once, which is harmless here.
-- **Aliases and generated codes share one `code` field and a unique index.** The database enforces uniqueness, with no check-then-write race. If a generated code collides with an existing alias, the server asks the counter for the next number and retries (up to 5 attempts), only on duplicate-key errors.
-- **Lazy expiry.** The expiry date is stored on the link, and each visit compares it with the current time. Nothing needs to run at the moment of expiry, and the document stays, so `410` can be told apart from `404`.
+- **Expired links are not counted.** The redirect first looks the link up and checks its expiry, and only then increments `clicks`. The increment itself is an atomic `clicks = clicks + 1` update, so simultaneous clicks cannot overwrite each other's count. The trade-off is two database calls per click, and a link that expires between the two calls could still be redirected once, which is harmless here.
+- **Aliases and generated codes share one `code` column and a unique index.** The database enforces uniqueness, with no check-then-write race. If a generated code collides with an existing alias, the insert fails with a duplicate-entry error (MySQL error 1062), and the server asks the counter for the next number and retries (up to 5 attempts), only on that error.
+- **Case-sensitive `code` column.** Base62 uses both upper and lower case letters, so `aB` and `Ab` are different codes. MySQL compares text case-insensitively by default, which would treat them as duplicates. The `utf8mb4_bin` collation (the rule for comparing text) compares exact characters instead, so they stay distinct.
+- **Connection pool with TLS.** The server uses a `mysql2` connection pool, which reuses a set of open connections instead of opening a new one for every request. Hosted databases such as TiDB Cloud require encrypted connections, so with `DB_SSL=true` the pool uses TLS 1.2 or newer and rejects any server certificate that is not valid for the host. It is off by default, so a local MySQL works without extra setup.
+- **Lazy expiry.** The expiry date is stored on the link, and each visit compares it with the current time. Nothing needs to run at the moment of expiry, and the row stays, so `410` can be told apart from `404`.
 - **Server-side validation of everything.** Only `http` and `https` URLs are accepted, since schemes like `javascript:` are dangerous to render as links, and URLs are capped at 2048 characters. Aliases are checked against a pattern and a reserved-word list. The browser's own checks are only a convenience.
 - **Correct client IPs behind proxies.** Rate limits count requests per IP, but on Render the app sits behind three proxy hops, so by default every visitor would look like the same address and share one limit. `app.set("trust proxy", 3)` makes Express read the real visitor IP from the `X-Forwarded-For` header, counting exactly three trusted hops from the right, so a forged header cannot dodge the limit. I found the number with a temporary debug route that showed the header on the deployed app. If the host changes its setup, the number needs to be checked again.
 - **Fail fast.** If the database connection fails at startup, the server exits with the error instead of running without a database, so the host shows a failed deploy instead of a healthy-looking app whose requests hang.
@@ -81,7 +106,11 @@ A full-stack URL shortener. Paste a long link and get a short one, with optional
 
 ## Run it locally
 
-You need Node.js 20.19+, 22.13+, or 24+, and a MongoDB connection string (a free MongoDB Atlas cluster works).
+You need Node.js 20.19+, 22.13+, or 24+, and a MySQL-compatible database: MySQL 8 installed on your machine, or a free TiDB Cloud cluster.
+
+**Database**
+
+Create a database (for example `shortener`) and run the SQL from the [Database schema](#database-schema) section in it.
 
 **Server**
 
@@ -105,32 +134,37 @@ Open `http://localhost:5173`. The server listens on port 3000 by default.
 
 ### Environment variables
 
-| Where  | Name            | Purpose                                                                         |
-| ------ | --------------- | ------------------------------------------------------------------------------- |
-| server | `MONGO_URI`     | MongoDB connection string                                                       |
-| server | `CLIENT_ORIGIN` | the frontend's origin, allowed by CORS (for local use: `http://localhost:5173`) |
-| server | `PORT`          | optional, defaults to 3000; hosting platforms set it automatically              |
-| client | `VITE_API_URL`  | the backend's address (for local use: `http://localhost:3000`)                  |
+| Where  | Name            | Purpose                                                                                   |
+| ------ | --------------- | ----------------------------------------------------------------------------------------- |
+| server | `DB_HOST`       | database host name                                                                        |
+| server | `DB_PORT`       | database port (3306 for MySQL, 4000 for TiDB Cloud)                                       |
+| server | `DB_USER`       | database user                                                                             |
+| server | `DB_PASSWORD`   | database password                                                                         |
+| server | `DB_NAME`       | database name                                                                             |
+| server | `DB_SSL`        | set to `true` to connect over TLS (required by TiDB Cloud); leave unset for a local MySQL |
+| server | `CLIENT_ORIGIN` | the frontend's origin, allowed by CORS (for local use: `http://localhost:5173`)           |
+| server | `PORT`          | optional, defaults to 3000; hosting platforms set it automatically                        |
+| client | `VITE_API_URL`  | the backend's address (for local use: `http://localhost:3000`)                            |
 
 Variables prefixed `VITE_` are baked into the built frontend and are public, so never put a secret in one.
 
 ## Deployment
 
-Both parts are hosted on Render, and the database is on MongoDB Atlas.
+The frontend and backend are hosted on Render, and the database is on TiDB Cloud.
 
-- **Database:** MongoDB Atlas, with network access opened so the host can connect.
-- **Server:** Render Web Service, root directory `server`, build command `npm install && npm run build`, start command `npm start`. Environment variables: `MONGO_URI`, `CLIENT_ORIGIN` (the deployed client's address, with no trailing slash), and `NODE_VERSION` to pin the Node version.
+- **Database:** a TiDB Cloud cluster (MySQL-compatible). The tables are created by running the schema SQL in its SQL editor, and the app connects with a dedicated user over TLS.
+- **Server:** Render Web Service, root directory `server`, build command `npm install && npm run build`, start command `npm start`. Environment variables: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSL=true`, `CLIENT_ORIGIN` (the deployed client's address, with no trailing slash), and `NODE_VERSION` to pin the Node version.
 - **Client:** Render Static Site, root directory `client`, build command `npm install && npm run build`, publish directory `dist`. Environment variable: `VITE_API_URL` (the deployed server's address, with no trailing slash). It is read at build time, so changing it needs a new build.
 
 ## Project structure
 
 ```
-sserver/
+server/
   src/
     index.ts        starts the server (environment, database, listen)
     app.ts          builds the Express app (proxy setting, health check, CORS, routes, error handler)
-    config/         database connection and constants
-    models/         Mongoose models: Link, Counter
+    config/         database pool (mysql.ts) and constants
+    models/         SQL queries for links and the counter
     routes/         route definitions
     controllers/    request handlers (shorten, stats, redirect)
     middleware/     rate limiters
@@ -149,6 +183,6 @@ client/
 
 - Add automated tests for the API routes
 - Put a Redis cache in front of the redirect lookup, and move rate-limit counts to a shared store
-- Clean up expired links after a grace period with a TTL index
+- Clean up expired links after a grace period with a scheduled `DELETE`
 - Add user accounts, so aliases and stats belong to someone
 - Use a short custom domain for the links themselves
