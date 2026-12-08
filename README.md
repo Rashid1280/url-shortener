@@ -57,7 +57,7 @@ A full-stack URL shortener. Paste a long link and get a short one, with optional
 
 ## Database schema
 
-Two tables: `links` holds every short link, and `counters` holds the number that the next generated code is built from.
+Two tables: `links` holds every short link, and `counters` holds the number that the next generated code is built from. The same SQL is in `server/sql/schema.sql`.
 
 ```sql
 CREATE TABLE IF NOT EXISTS links (
@@ -76,14 +76,18 @@ CREATE TABLE IF NOT EXISTS counters (
   seq  BIGINT UNSIGNED NOT NULL DEFAULT 0,
   PRIMARY KEY (name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- The counter's starting row. Without it the server cannot create links.
+-- IGNORE makes re-running this script safe: it skips the row if it already exists.
+INSERT IGNORE INTO counters (name, seq) VALUES ('counter', 0);
 ```
 
 ## Design decisions
 
-- **Short codes from an atomic counter, encoded in base62.** The counter is a single row in the `counters` table, incremented in one atomic statement, so two simultaneous requests can never receive the same number, and different numbers always give different codes. Seven base62 characters cover about 3.5 trillion links. I also built a hash-and-truncate alternative with salted retries and compared the two. I chose the counter because it makes collisions impossible by construction. The trade-off is that codes are sequential and therefore guessable, and every new link touches one shared counter row.
+- **Short codes from an atomic counter, encoded in base62.** The counter is a single row in the `counters` table, incremented by one atomic statement (`UPDATE counters SET seq = LAST_INSERT_ID(seq + 1)`). `LAST_INSERT_ID(x)` remembers the new value for the current database connection only, so each request reads back exactly the number it just created, even when other requests update the row at the same moment. Two simultaneous requests can never receive the same number, and different numbers always give different codes. Seven base62 characters cover about 3.5 trillion links. I also built a hash-and-truncate alternative with salted retries and compared the two. I chose the counter because it makes collisions impossible by construction. The trade-off is that codes are sequential and therefore guessable, and every new link touches one shared counter row.
 - **`302` redirects, not `301`.** A `302` is not cached by browsers, so every click reaches the server. That makes click counting accurate, and it lets expiry take effect immediately.
 - **Expired links are not counted.** The redirect first looks the link up and checks its expiry, and only then increments `clicks`. The increment itself is an atomic `clicks = clicks + 1` update, so simultaneous clicks cannot overwrite each other's count. The trade-off is two database calls per click, and a link that expires between the two calls could still be redirected once, which is harmless here.
-- **Aliases and generated codes share one `code` column and a unique index.** The database enforces uniqueness, with no check-then-write race. If a generated code collides with an existing alias, the insert fails with a duplicate-entry error (MySQL error 1062), and the server asks the counter for the next number and retries (up to 5 attempts), only on that error.
+- **Aliases and generated codes share one `code` column and a unique index.** The database enforces uniqueness, with no check-then-write race. If a generated code collides with an existing alias, the insert fails with a duplicate-entry error (`ER_DUP_ENTRY`, MySQL error 1062), and the server asks the counter for the next number and retries (up to 5 attempts), only on that error.
 - **Case-sensitive `code` column.** Base62 uses both upper and lower case letters, so `aB` and `Ab` are different codes. MySQL compares text case-insensitively by default, which would treat them as duplicates. The `utf8mb4_bin` collation (the rule for comparing text) compares exact characters instead, so they stay distinct.
 - **Connection pool with TLS.** The server uses a `mysql2` connection pool, which reuses a set of open connections instead of opening a new one for every request. Hosted databases such as TiDB Cloud require encrypted connections, so with `DB_SSL=true` the pool uses TLS 1.2 or newer and rejects any server certificate that is not valid for the host. It is off by default, so a local MySQL works without extra setup.
 - **Lazy expiry.** The expiry date is stored on the link, and each visit compares it with the current time. Nothing needs to run at the moment of expiry, and the row stays, so `410` can be told apart from `404`.
@@ -110,9 +114,11 @@ You need Node.js 20.19+, 22.13+, or 24+, and a MySQL-compatible database: MySQL 
 
 **Database**
 
-Create a database (for example `shortener`) and run the SQL from the [Database schema](#database-schema) section in it.
+Create a database named `shortener` (`CREATE DATABASE shortener CHARACTER SET utf8mb4;`), select it, then run `server/sql/schema.sql` in it. This creates both tables and the counter's starting row.
 
 **Server**
+
+After copying `.env.example`, fill in your database details in `.env`. Keep `DB_SSL=false` for a local MySQL, and use `DB_SSL=true` only for a host that requires TLS, such as TiDB Cloud.
 
 ```bash
 cd server
@@ -134,17 +140,19 @@ Open `http://localhost:5173`. The server listens on port 3000 by default.
 
 ### Environment variables
 
-| Where  | Name            | Purpose                                                                                   |
-| ------ | --------------- | ----------------------------------------------------------------------------------------- |
-| server | `DB_HOST`       | database host name                                                                        |
-| server | `DB_PORT`       | database port (3306 for MySQL, 4000 for TiDB Cloud)                                       |
-| server | `DB_USER`       | database user                                                                             |
-| server | `DB_PASSWORD`   | database password                                                                         |
-| server | `DB_NAME`       | database name                                                                             |
-| server | `DB_SSL`        | set to `true` to connect over TLS (required by TiDB Cloud); leave unset for a local MySQL |
-| server | `CLIENT_ORIGIN` | the frontend's origin, allowed by CORS (for local use: `http://localhost:5173`)           |
-| server | `PORT`          | optional, defaults to 3000; hosting platforms set it automatically                        |
-| client | `VITE_API_URL`  | the backend's address (for local use: `http://localhost:3000`)                            |
+| Where  | Name            | Purpose                                                                                  |
+| ------ | --------------- | ---------------------------------------------------------------------------------------- |
+| server | `DB_HOST`       | database host name (required)                                                            |
+| server | `DB_PORT`       | database port; optional, defaults to 3306 (TiDB Cloud uses 4000)                         |
+| server | `DB_USER`       | database user (required)                                                                 |
+| server | `DB_PASSWORD`   | database password (required)                                                             |
+| server | `DB_NAME`       | database name (required)                                                                 |
+| server | `DB_SSL`        | `true` connects over TLS (required by TiDB Cloud); `false` or unset is for a local MySQL |
+| server | `CLIENT_ORIGIN` | the frontend's origin, allowed by CORS (for local use: `http://localhost:5173`)          |
+| server | `PORT`          | optional, defaults to 3000; hosting platforms set it automatically                       |
+| client | `VITE_API_URL`  | the backend's address (for local use: `http://localhost:3000`)                           |
+
+The server exits at startup with a clear message if a required variable is missing.
 
 Variables prefixed `VITE_` are baked into the built frontend and are public, so never put a secret in one.
 
@@ -152,7 +160,7 @@ Variables prefixed `VITE_` are baked into the built frontend and are public, so 
 
 The frontend and backend are hosted on Render, and the database is on TiDB Cloud.
 
-- **Database:** a TiDB Cloud cluster (MySQL-compatible). The tables are created by running the schema SQL in its SQL editor, and the app connects with a dedicated user over TLS.
+- **Database:** a TiDB Cloud cluster (MySQL-compatible). The tables and the counter's starting row are created by running `sql/schema.sql` in its SQL editor, and the app connects with a dedicated user over TLS.
 - **Server:** Render Web Service, root directory `server`, build command `npm install && npm run build`, start command `npm start`. Environment variables: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSL=true`, `CLIENT_ORIGIN` (the deployed client's address, with no trailing slash), and `NODE_VERSION` to pin the Node version.
 - **Client:** Render Static Site, root directory `client`, build command `npm install && npm run build`, publish directory `dist`. Environment variable: `VITE_API_URL` (the deployed server's address, with no trailing slash). It is read at build time, so changing it needs a new build.
 
@@ -160,23 +168,25 @@ The frontend and backend are hosted on Render, and the database is on TiDB Cloud
 
 ```
 server/
+  sql/
+    schema.sql           tables and the counter's starting row
   src/
-    index.ts        starts the server (environment, database, listen)
-    app.ts          builds the Express app (proxy setting, health check, CORS, routes, error handler)
-    config/         database pool (mysql.ts) and constants
-    models/         SQL queries for links and the counter
-    routes/         route definitions
-    controllers/    request handlers (shorten, stats, redirect)
-    middleware/     rate limiters
-    utils/          base62 encoding, counter helper
+    index.ts             starts the server (environment, database, listen)
+    app.ts               builds the Express app (proxy setting, health check, CORS, routes, error handler)
+    config/              mysql.ts (connection pool, startup check) and constants.ts
+    controllers/         linkController.ts, the request handlers
+    middleware/          rateLimiter.ts, the rate limiters
+    repositories/        all the SQL: linkRepository.ts (create, find, count a click), counterRepository.ts (next number)
+    routes/              linkRoutes.ts and redirectRoutes.ts, the route definitions
+    utils/               base62.ts, base62 encoding
 scripts/
-  check.js          black-box check of every route and status code (run against a running server)
+  check.js               black-box check of every route and status code (run against a running server)
 client/
   src/
-    App.jsx         state and logic
-    ShortenForm.jsx the form and result UI
-    StatsCheck.jsx  the stats lookup UI
-    api.js          the fetch layer and error handling
+    App.jsx              state and logic
+    ShortenForm.jsx      the form and result UI
+    StatsCheck.jsx       the stats lookup UI
+    api.js               the fetch layer and error handling
 ```
 
 ## What I would do next
