@@ -1,5 +1,24 @@
+import type { SubmitEvent } from "react";
 import { QRCodeSVG } from "qrcode.react";
+import type { ShortenResponse } from "./api";
 
+interface ShortenFormProps {
+  url: string;
+  setUrl: (value: string) => void;
+  alias: string;
+  setAlias: (value: string) => void;
+  minutes: string;
+  setMinutes: (value: string) => void;
+  showAdvanced: boolean;
+  setShowAdvanced: (value: boolean) => void;
+  loading: boolean;
+  error: string | null;
+  result: ShortenResponse | null;
+  shortUrl: string;
+  onSubmit: (e: SubmitEvent<HTMLFormElement>) => void;
+  copied: boolean;
+  onCopy: () => void;
+}
 export default function ShortenForm({
   url,
   setUrl,
@@ -16,7 +35,7 @@ export default function ShortenForm({
   onSubmit,
   copied,
   onCopy,
-}) {
+}: ShortenFormProps) {
   return (
     <main className="band">
       <h1>Make long links short</h1>
