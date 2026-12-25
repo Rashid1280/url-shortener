@@ -1,6 +1,8 @@
 import { useState } from "react";
+import type { SubmitEvent } from "react";
 import ShortenForm from "./ShortenForm";
 import { shortenUrl, getStats } from "./api";
+import type { ShortenPayload, ShortenResponse, StatsResponse } from "./api";
 import StatsCheck from "./StatsCheck";
 
 const API_URL = import.meta.env.VITE_API_URL;
@@ -11,24 +13,24 @@ function App() {
   const [minutes, setMinutes] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
-  const [result, setResult] = useState(null);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<ShortenResponse | null>(null);
   const [copied, setCopied] = useState(false);
 
   const [statsCode, setStatsCode] = useState("");
   const [statsLoading, setStatsLoading] = useState(false);
-  const [statsError, setStatsError] = useState(null);
-  const [stats, setStats] = useState(null);
+  const [statsError, setStatsError] = useState<string | null>(null);
+  const [stats, setStats] = useState<StatsResponse | null>(null);
 
   const shortUrl = result ? `${API_URL}/${result.code}` : "";
 
-  async function handleSubmit(e) {
+  async function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
     setResult(null);
     setLoading(true);
     setCopied(false);
-    const payload = { url };
+    const payload: ShortenPayload = { url };
     if (alias.trim()) {
       payload.alias = alias.trim();
     }
@@ -43,7 +45,7 @@ function App() {
       setMinutes("");
       setShowAdvanced(false);
     } catch (err) {
-      setError(err.message);
+      setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
       setLoading(false);
     }
@@ -62,7 +64,7 @@ function App() {
     }
   }
 
-  async function handleCheck(e) {
+  async function handleCheck(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     setStatsError(null);
     setStatsLoading(true);
@@ -72,7 +74,9 @@ function App() {
       setStats(data);
       setStatsCode("");
     } catch (err) {
-      setStatsError(err.message);
+      setStatsError(
+        err instanceof Error ? err.message : "Something went wrong",
+      );
     } finally {
       setStatsLoading(false);
     }

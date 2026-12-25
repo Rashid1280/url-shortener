@@ -1,3 +1,14 @@
+import type { SubmitEvent } from "react";
+import type { StatsResponse } from "./api";
+
+interface StatsCheckProps {
+  code: string;
+  setCode: (value: string) => void;
+  loading: boolean;
+  error: string | null;
+  stats: StatsResponse | null;
+  onCheck: (e: SubmitEvent<HTMLFormElement>) => void;
+}
 export default function StatsCheck({
   code,
   setCode,
@@ -5,7 +16,7 @@ export default function StatsCheck({
   error,
   stats,
   onCheck,
-}) {
+}: StatsCheckProps) {
   return (
     <section className="band stats-band">
       <h2>Check a link's stats</h2>
