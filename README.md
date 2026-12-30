@@ -7,7 +7,15 @@ A full-stack URL shortener. Paste a long link and get a short one, with optional
 
 > The backend runs on a free hosting tier that sleeps after 15 minutes of inactivity, so the first request after a pause can take up to a minute. Open the live demo, wait a moment, and it will respond normally.
 
-![Shortening a link and checking its stats](docs/screenshot.png)
+## Screenshots
+
+### Shorten a link
+
+![Shortie form showing a short link and its QR code](docs/shorten.png)
+
+### Check link stats
+
+![Click count, creation date, expiry and destination of a link](docs/stats.png)
 
 ## Features
 
